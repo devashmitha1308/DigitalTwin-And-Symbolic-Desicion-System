@@ -1,0 +1,477 @@
+rules:
+  # =========================================================================
+  # SAFETY RULES (Multi-hop chaining + highest conflict resolution priority)
+  # =========================================================================
+  - rule_id: R_SAF_01
+    name: Confirm Fire Hazard from Smoke & Critical Heat
+    category: safety
+    priority: 100
+    description: Multi-hop premise that confirms a fire emergency when high smoke coincides with critical heat.
+    conditions:
+      - predicate: smoke_level
+        subject: "?zone"
+        operator: eq
+        value: high
+      - predicate: thermal_state
+        subject: "?zone"
+        operator: eq
+        value: critical_high
+    conclusions:
+      - fact_predicate: fire_emergency
+        fact_subject: "?zone"
+        fact_value: confirmed
+
+  - rule_id: R_SAF_02
+    name: Confirm Fire Hazard from Smoke Alone
+    category: safety
+    priority: 95
+    description: High smoke index alone triggers a confirmed fire alert even before temperature spikes.
+    conditions:
+      - predicate: smoke_level
+        subject: "?zone"
+        operator: eq
+        value: high
+    conclusions:
+      - fact_predicate: fire_emergency
+        fact_subject: "?zone"
+        fact_value: confirmed
+
+  - rule_id: R_SAF_03
+    name: Critical Zone Fire Isolation
+    category: safety
+    priority: 99
+    description: Immediately isolate critical zones (e.g. Server Room) upon confirmed fire emergency.
+    conditions:
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: eq
+        value: confirmed
+      - predicate: zone_role
+        subject: "?zone"
+        operator: eq
+        value: critical
+    conclusions:
+      - fact_predicate: safety_response
+        fact_subject: "?zone"
+        fact_value: isolated
+      - action_type: ISOLATE_CRITICAL_ZONE
+        action_category: safety
+        action_target: "?zone"
+        action_summary: Isolate critical zone dampers, shut down local HVAC, and alert suppression system.
+
+  - rule_id: R_SAF_04
+    name: Occupied Zone Emergency Evacuation
+    category: safety
+    priority: 98
+    description: Trigger evacuation alarm, close smoke dampers, and enable emergency lighting in occupied fire zones.
+    conditions:
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: eq
+        value: confirmed
+      - predicate: occupancy_status
+        subject: "?zone"
+        operator: eq
+        value: occupied
+    conclusions:
+      - fact_predicate: evacuation_order
+        fact_subject: "?zone"
+        fact_value: active
+      - action_type: EMERGENCY_EVACUATION
+        action_category: safety
+        action_target: "?zone"
+        action_summary: Sound evacuation alarm, close HVAC smoke damper, and turn emergency lights to 100%.
+
+  - rule_id: R_SAF_05
+    name: Elevated Smoke Containment Ventilation
+    category: safety
+    priority: 88
+    description: When smoke is elevated in an adjacent zone without full fire confirmation, trigger safety alert.
+    conditions:
+      - predicate: smoke_level
+        subject: "?zone"
+        operator: eq
+        value: elevated
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+    conclusions:
+      - fact_predicate: air_hazard
+        fact_subject: "?zone"
+        fact_value: smoke_drift
+      - action_type: INCREASE_VENTILATION
+        action_category: safety
+        action_target: "?zone"
+        action_summary: Purge elevated smoke drift using high-speed exhaust ventilation.
+        action_params:
+          power_pct: 95
+
+  - rule_id: R_SAF_06
+    name: Hazardous CO2 Airway Protection
+    category: safety
+    priority: 85
+    description: Hazardous CO2 concentration in an occupied room triggers immediate maximum fresh-air purge.
+    conditions:
+      - predicate: air_quality
+        subject: "?zone"
+        operator: eq
+        value: hazardous
+      - predicate: occupancy_status
+        subject: "?zone"
+        operator: eq
+        value: occupied
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+    conclusions:
+      - fact_predicate: safety_response
+        fact_subject: "?zone"
+        fact_value: co2_purge
+      - action_type: INCREASE_VENTILATION
+        action_category: safety
+        action_target: "?zone"
+        action_summary: Hazardous CO2 (>1300 ppm) detected; force fresh-air ventilation to 100%.
+        action_params:
+          power_pct: 100
+
+  - rule_id: R_SAF_07
+    name: Critical AHU Thermal-Mechanical Shutdown
+    category: safety
+    priority: 92
+    description: Critical vibration paired with critical motor heat risks catastrophic failure; trigger protective shutdown.
+    conditions:
+      - predicate: vibration_level
+        subject: ahu_main
+        operator: eq
+        value: critical
+      - predicate: motor_temp_state
+        subject: ahu_main
+        operator: eq
+        value: critical
+      - predicate: equipment_status
+        subject: ahu_main
+        operator: neq
+        value: shutdown
+    conclusions:
+      - fact_predicate: equipment_risk
+        fact_subject: ahu_main
+        fact_value: catastrophic_failure
+      - action_type: PROTECTIVE_EQUIPMENT_SHUTDOWN
+        action_category: safety
+        action_target: ahu_main
+        action_summary: Shut down Central AHU immediately due to critical vibration and motor overheating.
+
+  # =========================================================================
+  # MAINTENANCE RULES (Multi-hop diagnosis -> maintenance dispatch)
+  # =========================================================================
+  - rule_id: R_MNT_01
+    name: Diagnose Bearing or Rotor Wear
+    category: maintenance
+    priority: 76
+    description: High HVAC vibration combined with high motor temperature indicates mechanical bearing/rotor degradation.
+    conditions:
+      - predicate: vibration_level
+        subject: ahu_main
+        operator: in
+        value: [high, critical]
+      - predicate: motor_temp_state
+        subject: ahu_main
+        operator: in
+        value: [high, critical]
+    conclusions:
+      - fact_predicate: fault_diagnosis
+        fact_subject: ahu_main
+        fact_value: bearing_wear
+
+  - rule_id: R_MNT_02
+    name: Urgent Maintenance for Mechanical Fault
+    category: maintenance
+    priority: 75
+    description: Dispatch urgent maintenance technician and derate AHU load when bearing wear is diagnosed.
+    conditions:
+      - predicate: fault_diagnosis
+        subject: ahu_main
+        operator: eq
+        value: bearing_wear
+      - predicate: equipment_status
+        subject: ahu_main
+        operator: neq
+        value: shutdown
+    conclusions:
+      - fact_predicate: maintenance_needed
+        fact_subject: ahu_main
+        fact_value: urgent
+      - action_type: DISPATCH_MAINTENANCE
+        action_category: maintenance
+        action_target: ahu_main
+        action_summary: Urgent bearing/motor inspection required; derate AHU to 50% capacity.
+        action_params:
+          derate_hvac: true
+
+  - rule_id: R_MNT_03
+    name: Clogged Air Filter Maintenance Alert
+    category: maintenance
+    priority: 65
+    description: Clogged AHU filters increase energy draw and starve airflow.
+    conditions:
+      - predicate: filter_condition
+        subject: ahu_main
+        operator: eq
+        value: clogged
+    conclusions:
+      - fact_predicate: maintenance_needed
+        fact_subject: ahu_main
+        fact_value: filter_replacement
+      - action_type: DISPATCH_MAINTENANCE
+        action_category: maintenance
+        action_target: ahu_main
+        action_summary: Replace clogged AHU intake air filter (>75% clogged) to restore airflow efficiency.
+        action_params:
+          derate_hvac: false
+
+  - rule_id: R_MNT_04
+    name: Preventive Scheduled Service Due
+    category: maintenance
+    priority: 50
+    description: Flag preventive maintenance once runtime hours exceed 3000 hours.
+    conditions:
+      - predicate: service_interval
+        subject: ahu_main
+        operator: eq
+        value: overdue
+    conclusions:
+      - fact_predicate: maintenance_needed
+        fact_subject: ahu_main
+        fact_value: preventive_service
+      - action_type: DISPATCH_MAINTENANCE
+        action_category: maintenance
+        action_target: ahu_main
+        action_summary: Scheduled 3000-hour preventive HVAC inspection due.
+        action_params:
+          derate_hvac: false
+
+  # =========================================================================
+  # ENERGY & COMFORT RULES (Optimization with safety-first guards)
+  # =========================================================================
+  - rule_id: R_ENG_01
+    name: Detect Vacant Zone Lighting Waste
+    category: energy
+    priority: 55
+    description: Identify active lighting in unoccupied zones as lighting energy waste.
+    conditions:
+      - predicate: occupancy_status
+        subject: "?zone"
+        operator: eq
+        value: vacant
+      - predicate: lighting_state
+        subject: "?zone"
+        operator: eq
+        value: "on"
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+    conclusions:
+      - fact_predicate: energy_waste
+        fact_subject: "?zone"
+        fact_value: lighting
+
+  - rule_id: R_ENG_02
+    name: Turn Off Lights in Vacant Zone
+    category: energy
+    priority: 54
+    description: Extinguish lights when lighting energy waste is detected in a vacant zone.
+    conditions:
+      - predicate: energy_waste
+        subject: "?zone"
+        operator: eq
+        value: lighting
+    conclusions:
+      - action_type: TURN_OFF_LIGHTS
+        action_category: energy
+        action_target: "?zone"
+        action_summary: Turn off lights in unoccupied zone to eliminate lighting waste.
+
+  - rule_id: R_ENG_03
+    name: Set Vacant Non-Critical Zone HVAC to Eco
+    category: energy
+    priority: 52
+    description: Reduce HVAC power in vacant standard zones when cooling/heating is still running high.
+    conditions:
+      - predicate: occupancy_status
+        subject: "?zone"
+        operator: eq
+        value: vacant
+      - predicate: zone_role
+        subject: "?zone"
+        operator: eq
+        value: standard
+      - predicate: hvac_active
+        subject: "?zone"
+        operator: eq
+        value: high
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+    conclusions:
+      - fact_predicate: energy_waste
+        fact_subject: "?zone"
+        fact_value: hvac_overconditioning
+      - action_type: SET_HVAC_ECO
+        action_category: energy
+        action_target: "?zone"
+        action_summary: Switch unoccupied zone HVAC to ECO mode (20% power).
+        action_params:
+          power_pct: 20
+
+  - rule_id: R_ENG_04
+    name: Daylight Harvesting Lighting Dimmer
+    category: energy
+    priority: 45
+    description: Dim artificial lighting in occupied zones when natural daylight is abundant.
+    conditions:
+      - predicate: occupancy_status
+        subject: "?zone"
+        operator: eq
+        value: occupied
+      - predicate: daylight_availability
+        subject: "?zone"
+        operator: eq
+        value: abundant
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+    conclusions:
+      - fact_predicate: energy_opportunity
+        fact_subject: "?zone"
+        fact_value: daylight_harvesting
+      - action_type: DIM_LIGHTS_DAYLIGHT
+        action_category: energy
+        action_target: "?zone"
+        action_summary: Dim overhead lighting to 35% due to abundant natural daylight.
+        action_params:
+          light_level_pct: 35
+
+  - rule_id: R_ENG_05
+    name: Peak Grid Load Shaving via Battery
+    category: energy
+    priority: 68
+    description: Discharge microgrid battery during peak tariff or strained grid load when reserve is sufficient.
+    conditions:
+      - predicate: grid_tariff
+        subject: building_grid
+        operator: eq
+        value: peak
+      - predicate: grid_load_state
+        subject: building_grid
+        operator: in
+        value: [moderate, strained]
+      - predicate: battery_reserve
+        subject: building_grid
+        operator: eq
+        value: sufficient
+      - predicate: battery_mode
+        subject: building_grid
+        operator: neq
+        value: discharging
+    conclusions:
+      - fact_predicate: grid_strategy
+        fact_subject: building_grid
+        fact_value: peak_shaving
+      - action_type: DISCHARGE_BATTERY
+        action_category: energy
+        action_target: building_grid
+        action_summary: Discharge battery during peak tariff to shave grid demand and cut energy cost.
+
+  - rule_id: R_ENG_06
+    name: Charge Battery on Off-Peak or Solar Surplus
+    category: energy
+    priority: 40
+    description: Charge battery when electricity tariff is off-peak and battery reserve is low.
+    conditions:
+      - predicate: grid_tariff
+        subject: building_grid
+        operator: eq
+        value: off_peak
+      - predicate: battery_reserve
+        subject: building_grid
+        operator: eq
+        value: low
+      - predicate: battery_mode
+        subject: building_grid
+        operator: neq
+        value: charging
+    conclusions:
+      - fact_predicate: grid_strategy
+        fact_subject: building_grid
+        fact_value: off_peak_charging
+      - action_type: CHARGE_BATTERY
+        action_category: energy
+        action_target: building_grid
+        action_summary: Charge battery during off-peak tariff to replenish energy storage.
+
+  - rule_id: R_ENG_07
+    name: Thermal Comfort & Critical Zone Cooling Boost
+    category: energy
+    priority: 60
+    description: Boost cooling in overheating occupied or critical zones unless AHU is degraded/shut down or fire is active.
+    conditions:
+      - predicate: thermal_state
+        subject: "?zone"
+        operator: in
+        value: [overheating, critical_high]
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+      - predicate: equipment_status
+        subject: ahu_main
+        operator: eq
+        value: running
+      - predicate: fault_diagnosis
+        subject: ahu_main
+        operator: not_exists
+        value: bearing_wear
+    conclusions:
+      - fact_predicate: comfort_action
+        fact_subject: "?zone"
+        fact_value: active_cooling
+      - action_type: BOOST_COOLING
+        action_category: energy
+        action_target: "?zone"
+        action_summary: Increase cooling airflow to 85% to restore target thermal setpoint.
+        action_params:
+          power_pct: 85
+
+  - rule_id: R_ENG_08
+    name: Poor Air Quality Ventilation Boost
+    category: energy
+    priority: 58
+    description: Increase fresh air exchange when occupied zone CO2 exceeds 1000 ppm.
+    conditions:
+      - predicate: air_quality
+        subject: "?zone"
+        operator: eq
+        value: poor
+      - predicate: occupancy_status
+        subject: "?zone"
+        operator: eq
+        value: occupied
+      - predicate: fire_emergency
+        subject: "?zone"
+        operator: not_exists
+        value: confirmed
+    conclusions:
+      - fact_predicate: comfort_action
+        fact_subject: "?zone"
+        fact_value: fresh_air_boost
+      - action_type: INCREASE_VENTILATION
+        action_category: energy
+        action_target: "?zone"
+        action_summary: Boost ventilation to 80% because occupied CO2 exceeded 1000 ppm.
+        action_params:
+          power_pct: 80
